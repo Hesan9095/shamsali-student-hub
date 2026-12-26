@@ -4,18 +4,19 @@ import { seed } from '../../seed';
 export const dynamic='force-dynamic';
 const json=(data:unknown,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'private, no-store'}});
 export async function GET(){
- try{const user=await getChatGPTUser(); if(!user)return json({records:seed,user:null});const {results}=await env.DB.prepare('SELECT id,kind,payload,owner,created FROM records ORDER BY created ASC').all();
+ try{const user=await getChatGPTUser(); const {results}=await env.DB.prepare('SELECT id,kind,payload,owner,created FROM records ORDER BY created ASC').all();
  return json({records:[...seed,...results.map((r:any)=>({...JSON.parse(r.payload),id:r.id,kind:r.kind,created:r.created,mine:r.owner===user?.userId}))],user:user?{name:user.displayName||user.email}:null});
  }catch{return json({error:'دریافت اطلاعات انجام نشد. دوباره تلاش کنید.'},503)}
 }
 export async function POST(request:Request){
  if(request.headers.get('origin')&&request.headers.get('origin')!==new URL(request.url).origin)return json({error:'درخواست معتبر نیست.'},403);
- const user=await getChatGPTUser(); if(!user)return json({error:'برای ثبت اطلاعات وارد حساب شوید.'},401);
+ const user=await getChatGPTUser();
  try{
  if(Number(request.headers.get('content-length')||0)>21*1024*1024)return json({error:'حجم درخواست بیش از حد مجاز است.'},413);
  const contentType=request.headers.get('content-type')||'';
  let data:any, file:File|null=null;
  if(contentType.includes('multipart/form-data')){const form=await request.formData();data=JSON.parse(String(form.get('data')));const value=form.get('file');if(value instanceof File)file=value;} else data=await request.json();
+ if(!user&&!['post','reply'].includes(data.kind))return json({error:'ثبت این مورد نیاز به ورود دارد.'},401);
  const kinds=['student','course','session','resource','post','reply','task'];if(!kinds.includes(data.kind))return json({error:'نوع اطلاعات معتبر نیست.'},400);
  const payload:any={};for(const key of ['title','name','group','role','category','teacher','units','day','start','end','classUrl','room','course','content','parent','due']){if(data[key]!=null)payload[key]=String(data[key]).trim().slice(0,key==='content'?6000:250)}
  if(data.kind==='student'&&!payload.name)return json({error:'نام دانشجو را وارد کنید.'},400);
@@ -33,8 +34,8 @@ export async function POST(request:Request){
  payload.fileName=file.name.slice(0,200);payload.size=file.size;payload.fileId=id;
  await env.BUCKET.put(id,file.stream(),{httpMetadata:{contentType:'application/octet-stream'},customMetadata:{name:payload.fileName}});
  }
- payload.author=user.displayName||'هم‌کلاسی'; const created=Date.now();
- try{await env.DB.prepare('INSERT INTO records (id,kind,payload,owner,created) VALUES (?,?,?,?,?)').bind(id,data.kind,JSON.stringify(payload),user.userId,created).run()}catch(error){if(file)await env.BUCKET.delete(id);throw error}
+ if(['post','reply'].includes(data.kind)){payload.author=String(data.author||'').trim().slice(0,100);if(!payload.author)return json({error:'نام خود را وارد کنید.'},400)}else payload.author=user?.displayName||'هم‌کلاسی'; const created=Date.now();
+ try{await env.DB.prepare('INSERT INTO records (id,kind,payload,owner,created) VALUES (?,?,?,?,?)').bind(id,data.kind,JSON.stringify(payload),user?.userId||'guest:'+crypto.randomUUID(),created).run()}catch(error){if(file)await env.BUCKET.delete(id);throw error}
  return json({...payload,id,kind:data.kind,created,mine:true},201);
  }catch{return json({error:'ثبت اطلاعات انجام نشد. دوباره تلاش کنید.'},500)}
 }
