@@ -1,0 +1,3 @@
+import {env} from 'cloudflare:workers';
+import {getChatGPTUser} from '../../../chatgpt-auth';
+export async function GET(request:Request,{params}:{params:Promise<{id:string}>}){if(!await getChatGPTUser())return new Response('ابتدا وارد حساب شوید',{status:401});const {id}=await params;const object=await env.BUCKET.get(id);if(!object)return new Response('فایل پیدا نشد',{status:404});return new Response(object.body,{headers:{'Content-Type':'application/octet-stream','Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(object.customMetadata?.name||'file')}`,'X-Content-Type-Options':'nosniff'}})}
